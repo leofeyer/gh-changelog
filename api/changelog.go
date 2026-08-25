@@ -47,7 +47,7 @@ func Changelog(milestone string, version string) error {
 
 	slug := fmt.Sprintf("%s/%s", repo.Owner, repo.Name)
 
-	items, err := getItems(slug, milestone)
+	items, err := getItems(slug, milestone, version)
 	if err != nil {
 		s.Stop()
 		return err
@@ -59,7 +59,7 @@ func Changelog(milestone string, version string) error {
 		return err
 	}
 
-	r := strings.NewReader(getContent(items, cves, slug, version))
+	r := strings.NewReader(getContent(items, cves, slug))
 
 	if err := atomic.WriteFile("./CHANGELOG.md", r); err != nil {
 		s.Stop()
@@ -71,8 +71,8 @@ func Changelog(milestone string, version string) error {
 	return nil
 }
 
-func getItems(repo string, milestone string) ([]Item, error) {
-	tags, err := getTags(milestone)
+func getItems(repo string, milestone string, version string) ([]Item, error) {
+	tags, err := getTags(milestone, version)
 	if err != nil {
 		return nil, err
 	}
@@ -99,7 +99,7 @@ func getItems(repo string, milestone string) ([]Item, error) {
 	return items, nil
 }
 
-func getTags(milestone string) ([]Item, error) {
+func getTags(milestone string, version string) ([]Item, error) {
 	args := []string{
 		"tag",
 		"--list", milestone + ".*",
@@ -140,6 +140,13 @@ func getTags(milestone string) ([]Item, error) {
 
 		items = append(items, item)
 	}
+
+	var item Item
+	item.Time = time.Now().UTC().Format(time.RFC3339)
+	item.Title = version
+	item.Type = "tag"
+
+	items = append(items, item)
 
 	return items, nil
 }
@@ -196,6 +203,7 @@ func getCves(repo string) ([]Cve, error) {
 		"api",
 		"-X", "GET",
 		"-F", "state=published",
+		"-F", "per_page=100",
 		"repos/" + repo + "/security-advisories",
 	}
 
@@ -205,9 +213,10 @@ func getCves(repo string) ([]Cve, error) {
 	}
 
 	var s []struct {
-		Title           string `json:"summary"`
-		Cve             string `json:"cve_id"`
-		Url             string `json:"html_url"`
+		Title           string  `json:"summary"`
+		Ghsa            string  `json:"ghsa_id"`
+		Cve             *string `json:"cve_id"`
+		Url             string  `json:"html_url"`
 		Vulnerabilities []struct {
 			PatchedVersions string `json:"patched_versions"`
 		}
@@ -221,9 +230,14 @@ func getCves(repo string) ([]Cve, error) {
 
 	for i := 0; i < len(s); i++ {
 		var cve Cve
-		cve.Id = s[i].Cve
 		cve.Title = s[i].Title
 		cve.Url = s[i].Url
+
+		if s[i].Cve != nil {
+			cve.Id = *s[i].Cve
+		} else {
+			cve.Id = s[i].Ghsa
+		}
 
 		cve.Versions = nil
 		if len(s[i].Vulnerabilities) > 0 {
@@ -236,7 +250,7 @@ func getCves(repo string) ([]Cve, error) {
 	return cves, nil
 }
 
-func getContent(items []Item, cves []Cve, repo string, version string) string {
+func getContent(items []Item, cves []Cve, repo string) string {
 	var tags []string
 	var features []Item
 	var issues []Item
@@ -247,13 +261,8 @@ func getContent(items []Item, cves []Cve, repo string, version string) string {
 	prs := make(map[int]string)
 	url := "https://github.com/" + repo
 
-	if version != "Unreleased" {
-		tags = append(tags, fmt.Sprintf("[%s]: %s/releases/tag/%[1]s\n", version, url))
-	}
-
 	var content strings.Builder
-	content.WriteString("# Changelog\n\nThis project adheres to [Semantic Versioning].\n\n")
-	fmt.Fprintf(&content, "## [%s] (%s)\n", version, time.Now().Format("2006-01-02"))
+	content.WriteString("# Changelog\n\nThis project adheres to [Semantic Versioning].\n")
 
 	for i := range items {
 		if items[i].Type == "tag" {
