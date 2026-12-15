@@ -240,7 +240,14 @@ func getCves(repo string) ([]Cve, error) {
 		}
 
 		cve.Versions = nil
+		seenVersions := make(map[string]bool)
+
 		for _, val := range s[i].Vulnerabilities {
+			if seenVersions[val.PatchedVersions] {
+				continue
+			}
+
+			seenVersions[val.PatchedVersions] = true
 			cve.Versions = append(cve.Versions, val.PatchedVersions)
 		}
 
